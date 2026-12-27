@@ -1,9 +1,12 @@
+using System.Diagnostics;
+using System.IO;
 using Microsoft.Win32;
 
 namespace SteamLuaManager.Services;
 
-// 云存档重定向的 cloud_redirect.dll 动态链接 VC++ 运行库（vcruntime140 / msvcp140 等），
-// 读注册表里已安装的 Microsoft Visual C++ 2015-2022 x64 运行库版本，与内置 DLL 的最低要求比对
+// 云存档重定向的 cloud_redirect.dll 动态链接 VC++ 运行库（vcruntime140 / msvcp140 等）。
+// 集成安装包会把这四个 DLL 随程序一起部署（app-local），此时无需系统装 VC++ redist；
+// 散文件/普通单文件包则回落到读注册表里已安装的 Microsoft Visual C++ 2015-2022 x64 运行库版本。
 public static class VcRuntimeChecker
 {
     // 内置 cloud_redirect.dll 由 MSVC 14.52 工具集链接（PE 链接器版本 14.52），
@@ -14,16 +17,24 @@ public static class VcRuntimeChecker
     public const string DownloadUrl = "https://aka.ms/vs/17/release/vc_redist.x64.exe";
 
     private const string RuntimeKey = @"SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\X64";
+    // 与 installer\copy-vc-runtime.ps1 中的清单保持一致
+    private static readonly string[] AppLocalDlls =
+    [
+        "vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "msvcp140_atomic_wait.dll"
+    ];
 
     public sealed record VcRuntimeInfo(bool Installed, string Version);
 
     private static VcRuntimeInfo? _cached;
 
-    // 进程内只读一次注册表：运行期间重复进页面沿用上次结果，不再读注册表
+    // 进程内只读一次：运行期间重复进页面沿用上次结果，不再查磁盘/注册表
     public static VcRuntimeInfo CheckOnce() => _cached ??= Check();
 
     public static VcRuntimeInfo Check()
     {
+        var local = CheckAppLocal();
+        if (local != null) return local;
+
         try
         {
             // 程序是 64 位进程，用 64 位视图读，避免 WOW6432Node 重定向
@@ -38,6 +49,29 @@ public static class VcRuntimeChecker
         catch
         {
             return new VcRuntimeInfo(false, "");
+        }
+    }
+
+    // 随程序附带的运行库四个文件齐全且版本达标时，视为已满足（返回其中最低版本）
+    private static VcRuntimeInfo? CheckAppLocal()
+    {
+        try
+        {
+            var dir = AppDomain.CurrentDomain.BaseDirectory;
+            Version? lowest = null;
+            foreach (var name in AppLocalDlls)
+            {
+                var path = Path.Combine(dir, name);
+                if (!File.Exists(path)) return null;
+                var raw = FileVersionInfo.GetVersionInfo(path).FileVersion;
+                if (!Version.TryParse(raw, out var parsed) || parsed < MinimumVersion) return null;
+                if (lowest == null || parsed < lowest) lowest = parsed;
+            }
+            return new VcRuntimeInfo(true, lowest?.ToString() ?? "");
+        }
+        catch
+        {
+            return null;
         }
     }
 

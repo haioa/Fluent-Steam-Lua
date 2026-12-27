@@ -128,20 +128,31 @@
 
 ## 系统要求
 
-- Windows 10 1809+ / Windows 11
-- [.NET 8 Runtime](https://dotnet.microsoft.com/download/dotnet/8.0)（发布包不包含运行依赖，需自行安装）
+- Windows 10 1809+ / Windows 11（x64）
+- 安装版（`Setup.exe`）：内置 .NET 8 桌面运行时与 VC++ 运行库，**无需手动安装任何依赖**，一路「下一步」即可完成安装并创建桌面快捷方式
+- 便携版（zip）：不含 .NET 8 运行时，需自行安装 [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0)
 
 ## 构建方法
 
-前置要求：[.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0)，构建时自动拉取 CloudRedirect 原生 DLL（默认跟随保留仓最新 Release，需联网，带 SHA256 校验）。要复现旧构建可固定版本：`dotnet build -p:CloudRedirectVersion=v2.6.5`。
+前置要求：[.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0)，构建时自动拉取 CloudRedirect 原生 DLL（默认跟随保留仓最新 Release，需联网，带 SHA256 校验）。要复现旧构建可固定版本：`dotnet build -p:CloudRedirectVersion=v2.6.5`。完整打包说明（散文件 / 单文件 / 二进制安装包及排错）见 [BUILD.md](BUILD.md)。
 
-发布为单文件可执行程序：
+构建傻瓜式安装包（额外需要 [Inno Setup 7](https://jrsoftware.org/isinfo.php)，仅构建期需要）：
+
+```cmd
+dotnet publish SteamLuaManager.csproj -c Release -r win-x64 --self-contained true -p:DebugType=none -p:AppExeName="Fluent Steam Lua" -o publish/installer
+powershell -NoProfile -ExecutionPolicy Bypass -File installer\copy-vc-runtime.ps1 -TargetDir publish/installer
+ISCC.exe installer\FluentSteamLua.iss
+```
+
+产物在 `publish\installer-output\Fluent-Steam-Lua-<版本>-Setup.exe`，自包含 .NET 8 运行时与 VC++ 运行库；默认安装到当前用户目录、无需管理员权限，安装时可自定义目录，并默认创建桌面快捷方式。
+
+发布便携单文件可执行程序：
 
 ```cmd
 dotnet publish SteamLuaManager.csproj -c Release -r win-x64 --self-contained false -p:DebugType=none -p:AppExeName="Fluent Steam Lua" -p:PublishSingleFile=true -o publish/single
 ```
 
-发布为散文件可执行程序：
+发布便携散文件可执行程序：
 
 ```cmd
 dotnet publish SteamLuaManager.csproj -c Release -r win-x64 --self-contained false -p:DebugType=none -o publish/loose

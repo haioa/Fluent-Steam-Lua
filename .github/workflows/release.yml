@@ -43,6 +43,7 @@ jobs:
           "VERSION=$version" >> $env:GITHUB_ENV
           "LOOSE_ZIP=Fluent-Steam-Lua-$version-loose-file.zip" >> $env:GITHUB_ENV
           "SINGLE_ZIP=Fluent-Steam-Lua-$version-single-file.zip" >> $env:GITHUB_ENV
+          "INSTALLER_EXE=Fluent-Steam-Lua-$version-Setup.exe" >> $env:GITHUB_ENV
 
       - name: Bump csproj version and push
         shell: pwsh
@@ -72,19 +73,41 @@ jobs:
       - name: Publish single-file version
         run: dotnet publish SteamLuaManager.csproj -c Release -r win-x64 --self-contained false -p:DebugType=none -p:AppExeName="Fluent Steam Lua" -p:PublishSingleFile=true -p:Version=${{ env.VERSION }} -o publish/single
 
+      - name: Publish self-contained payload (installer)
+        # 自包含：把 .NET 8 桌面运行时一并打进安装目录，目标机器无需装任何运行时
+        run: dotnet publish SteamLuaManager.csproj -c Release -r win-x64 --self-contained true -p:DebugType=none -p:AppExeName="Fluent Steam Lua" -p:Version=${{ env.VERSION }} -o publish/installer
+
+      - name: Bundle VC++ runtime DLLs (app-local)
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File installer\copy-vc-runtime.ps1 -TargetDir publish/installer
+
+      - name: Build Setup.exe
+        shell: pwsh
+        run: |
+          # 统一安装 Inno Setup 7（桌面快捷方式默认勾选等脚本行为以 7 为准）
+          $setup = Join-Path $env:TEMP 'innosetup.exe'
+          Invoke-WebRequest -Uri 'https://jrsoftware.org/download.php/is.exe' -OutFile $setup
+          & $setup /VERYSILENT /NORESTART /SUPPRESSMSGBOXES
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup 安装失败 ($LASTEXITCODE)" }
+          $iscc = Get-ChildItem 'C:\Program Files', 'C:\Program Files (x86)' -Filter 'ISCC.exe' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $iscc) { throw '未找到 ISCC.exe' }
+          & $iscc /DAppVersion="${{ env.VERSION }}" installer\FluentSteamLua.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup 打包失败 ($LASTEXITCODE)" }
+          Copy-Item "publish\installer-output\$env:INSTALLER_EXE" $env:INSTALLER_EXE -Force
+
       - name: Pack archives
         shell: pwsh
         run: |
           Compress-Archive -Path publish/loose/* -DestinationPath $env:LOOSE_ZIP
           Compress-Archive -Path publish/single/* -DestinationPath $env:SINGLE_ZIP
-          Get-ChildItem *.zip | Select-Object Name, Length
+          Get-ChildItem *.zip, $env:INSTALLER_EXE | Select-Object Name, Length
 
       - name: Compose release notes
         shell: pwsh
         run: |
           $header = '# Fluent Steam Lua 管理工具 ${{ env.VERSION }}'
           $footer = Get-Content .github/RELEASE_FOOTER.md -Raw -Encoding utf8NoBOM
-          $footer = $footer.Replace('{LOOSE_ZIP}', $env:LOOSE_ZIP).Replace('{SINGLE_ZIP}', $env:SINGLE_ZIP)
+          $footer = $footer.Replace('{LOOSE_ZIP}', $env:LOOSE_ZIP).Replace('{SINGLE_ZIP}', $env:SINGLE_ZIP).Replace('{INSTALLER_EXE}', $env:INSTALLER_EXE)
           Set-Content release-notes.md -Value ($header + "`n`n" + $footer) -Encoding utf8NoBOM
           Get-Content release-notes.md -Encoding utf8NoBOM
 
@@ -97,5 +120,6 @@ jobs:
           prerelease: ${{ inputs.prerelease }}
           fail_on_unmatched_files: true
           files: |
+            ${{ env.INSTALLER_EXE }}
             ${{ env.LOOSE_ZIP }}
             ${{ env.SINGLE_ZIP }}

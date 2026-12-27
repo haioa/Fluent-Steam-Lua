@@ -23,3 +23,9 @@
 - 来源：<https://github.com/SteamAutoCracks/Steam-auto-crack>（`CrackTool/` 内 vendor 源码：Core＋Steamless.API＋7 个解包器，已改目标 net8.0-windows/x64 跟随主程序编译；ValveKeyValue 依赖以自研 KV1 解析替代）
 - 许可证：MIT License，Copyright 归上游作者所有，完整文本见上游仓库 LICENSE.md 文件
 - 用途：SteamStub 脱壳＋Goldberg 模拟器部署（仅支持 SteamStub 游戏，Denuvo 无效）；其 GUI/CLI 项目未使用
+
+## Microsoft Visual C++ 2015-2022 Redistributable (x64)（仅安装包随附）
+
+- 来源：微软官方再分发运行库（`https://aka.ms/vs/17/release/vc_redist.x64.exe`），构建期由 `installer\copy-vc-runtime.ps1` 提取 `msvcp140.dll`、`msvcp140_atomic_wait.dll`、`vcruntime140.dll`、`vcruntime140_1.dll` 随程序 app-local 部署
+- 许可证：Microsoft Visual C++ Redistributable 许可条款（遵循微软应用本地再分发规定）
+- 用途：供 `cloud_redirect.dll` 在干净系统上无需安装 VC++ 运行库即可加载

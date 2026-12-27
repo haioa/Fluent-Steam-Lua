@@ -41,3 +41,29 @@ jobs:
           name: single-file
           path: publish/single/
           retention-days: 7
+
+      - name: Publish self-contained payload (installer)
+        run: dotnet publish SteamLuaManager.csproj -c Release -r win-x64 --self-contained true -p:DebugType=none -p:AppExeName="Fluent Steam Lua" -o publish/installer
+
+      - name: Bundle VC++ runtime DLLs (app-local)
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File installer\copy-vc-runtime.ps1 -TargetDir publish/installer
+
+      - name: Build Setup.exe
+        shell: pwsh
+        run: |
+          $setup = Join-Path $env:TEMP 'innosetup.exe'
+          Invoke-WebRequest -Uri 'https://jrsoftware.org/download.php/is.exe' -OutFile $setup
+          & $setup /VERYSILENT /NORESTART /SUPPRESSMSGBOXES
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup 安装失败 ($LASTEXITCODE)" }
+          $iscc = Get-ChildItem 'C:\Program Files', 'C:\Program Files (x86)' -Filter 'ISCC.exe' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $iscc) { throw '未找到 ISCC.exe' }
+          & $iscc installer\FluentSteamLua.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup 打包失败 ($LASTEXITCODE)" }
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v5
+        with:
+          name: installer
+          path: publish/installer-output/*.exe
+          retention-days: 7
