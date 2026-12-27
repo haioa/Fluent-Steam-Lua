@@ -1,6 +1,6 @@
 # 构建与打包指南
 
-本文档说明 Fluent Steam Lua 的三种发布产物及完整构建命令。所有命令在**仓库根目录**执行，均使用相对路径与 PATH 查找工具，不依赖特定开发机的安装位置。
+本文档说明 Fluent Steam Lua 的调试运行、三种发布产物及完整构建命令。所有命令在**仓库根目录**执行，均使用相对路径与 PATH 查找工具，不依赖特定开发机的安装位置。
 
 | 产物 | 命令要点 | 目标机器是否需装运行时 | 适用场景 |
 | --- | --- | --- | --- |
@@ -23,7 +23,43 @@
 - `Updater.zip`、`SvcMonitor.zip`、`Bridge.zip`、`CloudRedirectDll.zip` 由 `BeforeBuild` 目标自动打包。
 - `obj\Generated\FeedbackSecrets.g.cs` 取环境变量 `RESEND_API_KEY`；未设置时反馈通道为未配置态，不影响构建。
 
-## 二、散文件便携版
+## 二、调试运行（Debug）
+
+Debug 配置带 `.pdb` 符号，可直接打断点调试。仓库根目录没有 `.sln` / `.slnx`，用 Visual Studio 直接打开 `SteamLuaManager.csproj` 即可。
+
+**Visual Studio（推荐）**：工具栏选 `Debug`，按 `F5` 附加调试器启动；按 `Ctrl+F5` 则不附加调试器直接运行。
+
+**命令行**：
+
+```cmd
+dotnet build SteamLuaManager.csproj -c Debug
+bin\Debug\net8.0-windows\SteamLuaManager.exe
+```
+
+也可一步编译并启动：
+
+```cmd
+dotnet run --project SteamLuaManager.csproj -c Debug
+```
+
+**实时查看日志（排查问题推荐）**：程序是 GUI 应用，`LogService` 只写 exe 同目录的 `app.log`（`AutoFlush` + `FileShare.ReadWrite`），不会输出到终端或 VS「输出」窗口，且默认关闭（`settings.json` 中 `"EnableLogging": false`）。先在设置页打开「记录日志」开关，或关闭程序后把 `bin\Debug\net8.0-windows\settings.json` 的 `"EnableLogging"` 改为 `true`。
+
+终端 A 先实时跟踪日志：
+
+```powershell
+New-Item -ItemType File -Path bin\Debug\net8.0-windows\app.log -Force | Out-Null
+Get-Content -LiteralPath bin\Debug\net8.0-windows\app.log -Wait -Tail 50 -Encoding UTF8
+```
+
+终端 B 按上面的命令运行 exe，或直接在 VS 按 `F5` 打断点调试，日志会同步滚动显示；按 `Ctrl+C` 结束跟踪。启动日志包含屏幕尺寸与渲染模式（`App_LogScreen`），可用于排查 DPI/界面偏移；`app.log` 超过 5 MB 会转存为 `app.log.old`。
+
+说明：
+
+- `dotnet build` / `dotnet run` 同样会执行 `BeforeBuild` 目标（打包 Updater/SvcMonitor/Bridge、拉取 `CloudRedirect` DLL、生成 `obj\Generated\*.g.cs`），因此仍需 PATH 中的 `dotnet` 与联网（离线时复用 `obj\CloudRedirectDll` 缓存，或用 `-p:CloudRedirectVersion=v2.6.5` 固定版本）。
+- 若要附加调试器到已启动的进程，先直接运行上面的 exe，再在 VS 中「调试 → 附加到进程」选择 `SteamLuaManager.exe`。
+- 需要调试反馈通道时，在启动终端前设置环境变量 `RESEND_API_KEY`（构建时写入 `obj\Generated\FeedbackSecrets.g.cs`）；未设置则反馈通道为未配置态。
+
+## 三、散文件便携版
 
 ```cmd
 dotnet publish SteamLuaManager.csproj -c Release -r win-x64 --self-contained false -p:DebugType=none -o publish/loose
@@ -37,7 +73,7 @@ dotnet publish SteamLuaManager.csproj -c Release -r win-x64 --self-contained fal
 Compress-Archive -Path publish/loose/* -DestinationPath Fluent-Steam-Lua-2.0.0-loose-file.zip
 ```
 
-## 三、单文件便携版
+## 四、单文件便携版
 
 ```cmd
 dotnet publish SteamLuaManager.csproj -c Release -r win-x64 --self-contained false -p:DebugType=none -p:AppExeName="Fluent Steam Lua" -p:PublishSingleFile=true -o publish/single
@@ -51,7 +87,7 @@ dotnet publish SteamLuaManager.csproj -c Release -r win-x64 --self-contained fal
 Compress-Archive -Path publish/single/* -DestinationPath Fluent-Steam-Lua-2.0.0-single-file.zip
 ```
 
-## 四、二进制安装包（自包含、零依赖）
+## 五、二进制安装包（自包含、零依赖）
 
 分三步：自包含发布 → 随程序附带 VC++ 运行库 DLL → Inno Setup 编译 Setup.exe。
 
@@ -74,13 +110,13 @@ ISCC.exe /DAppVersion=2.0.0 installer\FluentSteamLua.iss
 
 > Inno Setup 7 对非商业用途免费，编译时提示 `Non-commercial use only`；商业分发需购买其授权。
 
-## 五、CI / Release 自动化
+## 六、CI / Release 自动化
 
 - `.github/workflows/ci.yml`：push 到 `feature` 或向 `feature` 提 PR 时，构建上述三种产物并上传 `loose-file`、`single-file`、`installer` 三个 artifact。
 - `.github/workflows/release.yml`：`workflow_dispatch` 输入版本号后，更新 `SteamLuaManager.csproj` 的 `<Version>`、推送 tag，并发布 `Fluent-Steam-Lua-<版本>-Setup.exe` 与两个便携 zip 到 GitHub Release；发布说明模板见 `.github/RELEASE_FOOTER.md`。
 - CI 中从官方 GitHub Release 下载固定版本 Inno Setup 7.1.1 x64 静默安装，并自动定位 `ISCC.exe`。
 
-## 六、环境与构建排错
+## 七、环境与构建排错
 
 - **`dotnet` 不是内部或外部命令 / MSBuild 预构建目标报 `dotnet publish` 退出码 9009**：构建机的 PATH 未包含 `dotnet.exe`。用 Visual Studio 的「Developer PowerShell for VS」或「Developer Command Prompt for VS」执行构建，或把 Visual Studio 安装的 .NET SDK 中 `dotnet.exe` 所在目录加入系统 PATH 后重启终端与 Visual Studio；用 `dotnet --version` 与 `where dotnet` 验证。本项目 `BeforeBuild` 会在进程内再次调用 `dotnet publish` 打包 Updater/SvcMonitor/Bridge，因此 PATH 必须可用。
 - **首次运行 `dotnet` 卡住或被网络策略拦截**：可先设置环境变量 `DOTNET_CLI_TELEMETRY_OPTOUT=1` 关闭遥测，并在不受限的普通终端中构建。

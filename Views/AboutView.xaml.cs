@@ -36,6 +36,7 @@ public partial class AboutView : UserControl, INotifyPropertyChanged
     public event PropertyChangedEventHandler? PropertyChanged;
 
     private FaqWindow? _faqWindow;
+    private ForkInfoWindow? _forkInfoWindow;
     private bool _isCheckingUpdate;
 
     public AboutView()
@@ -69,6 +70,27 @@ public partial class AboutView : UserControl, INotifyPropertyChanged
         _faqWindow = new FaqWindow { Owner = Window.GetWindow(this) };
         _faqWindow.Closed += (_, _) => _faqWindow = null;
         _faqWindow.Show();
+    }
+
+    // 二次集成说明独立窗口：与 FAQ 一致的非模态单实例，打开时才创建
+    private void ForkInfo_Click(object sender, RoutedEventArgs e)
+    {
+        if (_forkInfoWindow != null)
+        {
+            try
+            {
+                if (_forkInfoWindow.IsVisible)
+                {
+                    _forkInfoWindow.Activate();
+                    return;
+                }
+            }
+            catch { }
+            _forkInfoWindow = null;
+        }
+        _forkInfoWindow = new ForkInfoWindow { Owner = Window.GetWindow(this) };
+        _forkInfoWindow.Closed += (_, _) => _forkInfoWindow = null;
+        _forkInfoWindow.Show();
     }
 
     private void GitHub_Click(object sender, RoutedEventArgs e)

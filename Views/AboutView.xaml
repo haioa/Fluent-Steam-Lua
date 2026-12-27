@@ -39,6 +39,10 @@
                                    FontSize="14" TextWrapping="Wrap" TextAlignment="Center"
                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                                    LineHeight="22"/>
+                        <TextBlock Text="{l:Loc About_Desc3}"
+                                   FontSize="12" TextWrapping="Wrap" TextAlignment="Center"
+                                   Foreground="{DynamicResource TextFillColorTertiaryBrush}"
+                                   LineHeight="18" Margin="0,4,0,0"/>
                     </StackPanel>
                 </Border>
 
@@ -116,6 +120,14 @@
                   Fill="{DynamicResource TextFillColorSecondaryBrush}"
                   Stretch="Uniform"/>
         </Button>
+            <Button Click="ForkInfo_Click" ToolTip="{l:Loc About_ForkTip}"
+                    Background="Transparent" BorderThickness="0"
+                    Margin="8,0,0,0" Cursor="Hand"
+                    Width="40" Height="40">
+                <Path Data="M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2M13,17H11V11H13V17M13,9H11V7H13V9Z"
+                      Fill="{DynamicResource TextFillColorSecondaryBrush}"
+                      Stretch="Uniform" Width="18" Height="18"/>
+            </Button>
         </StackPanel>
     </Grid>
 </UserControl>
