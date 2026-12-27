@@ -378,24 +378,40 @@ public partial class OpenSteamToolWindow : Window
             if (!confirmed) return;
         }
 
+        // 弹窗让用户选安装来源：内嵌内核离线安装（新功能）/ 联网下载（保留原流程）
+        var bundledVersion = OpenSteamToolService.GetBundledVersion() ?? L.Get("Kernel_BundledVersionLabel");
+        var modeWindow = new KernelInstallModeWindow(bundledVersion) { Owner = this };
+        modeWindow.ShowDialog();
+        if (modeWindow.Mode == KernelInstallMode.None) return;
+
         try
         {
-            var remote = await _service.GetRemoteInfoAsync();
-            var version = remote.Version;
-            var downloadUrl = remote.DownloadUrl;
-            if (string.IsNullOrEmpty(downloadUrl))
+            string installedVersion;
+            if (modeWindow.Mode == KernelInstallMode.Bundled)
             {
-                await ShowDialogAsync(L.Get("Main_DialogError"), L.Get("Main_NoDownloadUrl"));
-                return;
+                if (!await RunBundledInstallAsync())
+                    return;
+                installedVersion = bundledVersion;
+            }
+            else
+            {
+                var remote = await _service.GetRemoteInfoAsync();
+                var downloadUrl = remote.DownloadUrl;
+                if (string.IsNullOrEmpty(downloadUrl))
+                {
+                    await ShowDialogAsync(L.Get("Main_DialogError"), L.Get("Main_NoDownloadUrl"));
+                    return;
+                }
+                if (!await RunKernelDownloadAsync(downloadUrl))
+                    return;
+                installedVersion = remote.Version;
+                // 装的是远端最新版，横幅同样可以收起了
+                WeakReferenceMessenger.Default.Send(new KernelUpdatedMessage());
             }
 
-            if (!await RunKernelDownloadAsync(downloadUrl))
-                return;
-
-            await ShowDialogAsync(L.Get("Main_InstDone"), L.Get("Main_InstDoneBody", version));
+            await ShowDialogAsync(L.Get("Main_InstDone"), L.Get("Main_InstDoneBody", installedVersion));
+            // 内嵌内核未必等于远端最新版，不主动收起主页的"有新版本"横幅，由版本检测自行判断
             RefreshState();
-            // 装的就是远端最新版，横幅同样可以收起了
-            WeakReferenceMessenger.Default.Send(new KernelUpdatedMessage());
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
@@ -404,17 +420,20 @@ public partial class OpenSteamToolWindow : Window
         }
     }
 
-    // 统一的内核下载流程，Install/Update 共用；返回 false 表示已取消
-    private async Task<bool> RunKernelDownloadAsync(string downloadUrl)
+    // 统一的内核安装遮罩流程，Install（内置离线）/Update（远端下载）共用；返回 false 表示已取消
+    private async Task<bool> RunKernelInstallAsync(
+        Func<IProgress<string>, IProgress<int>, CancellationToken, Task> install,
+        string overlayTitle,
+        bool showDownloadHint = false)
     {
-        ShowKernelOverlay(L.Get("Main_OvDownloading"));
+        ShowKernelOverlay(overlayTitle);
         _kernelCts = new CancellationTokenSource();
         try
         {
             var status = new Progress<string>(msg => KernelOverlayStatus.Text = msg);
             var progress = new Progress<int>(pct => UpdateKernelOverlayProgress(pct));
-            ShowKernelDownloadHint();
-            await _service.InstallAsync(downloadUrl, status, progress, _kernelCts.Token);
+            if (showDownloadHint) ShowKernelDownloadHint();
+            await install(status, progress, _kernelCts.Token);
             return true;
         }
         catch (OperationCanceledException)
@@ -428,6 +447,14 @@ public partial class OpenSteamToolWindow : Window
             HideKernelOverlay();
         }
     }
+
+    private Task<bool> RunKernelDownloadAsync(string downloadUrl) =>
+        RunKernelInstallAsync((status, progress, ct) => _service.InstallAsync(downloadUrl, status, progress, ct),
+            L.Get("Main_OvDownloading"), showDownloadHint: true);
+
+    private Task<bool> RunBundledInstallAsync() =>
+        RunKernelInstallAsync((status, progress, ct) => _service.InstallBundledAsync(status, progress, ct),
+            L.Get("Kernel_InstallingBundled"));
 
     private async Task UpdateKernelAsync()
     {

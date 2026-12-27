@@ -5,7 +5,6 @@ using System.Net.Http;
 using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -24,6 +23,8 @@ public interface IOpenSteamToolService
     Task<IReadOnlyList<KernelReleaseInfo>> GetRecentReleasesAsync(int count = 10);
     // 远端最新 release 信息：ReleaseNotes 只含"更新内容"一节，供弹窗展示
     Task InstallAsync(string downloadUrl, IProgress<string>? status = null, IProgress<int>? downloadProgress = null, CancellationToken ct = default);
+    // 离线安装：直接把主程序内嵌的 OpenSteamTool DLL 复制到 Steam 根目录，不访问网络
+    Task InstallBundledAsync(IProgress<string>? status = null, IProgress<int>? downloadProgress = null, CancellationToken ct = default);
     Task UninstallAsync();
     // 卸载确认框用的实际存在文件清单（相对 Steam 根目录，含停用副本与 bin 残留）
     IReadOnlyList<string> GetInstalledKernelFiles();
@@ -50,7 +51,7 @@ public sealed record KernelRemoteInfo(string Version, string DownloadUrl, string
 // 历史版本条目：版本号（tag）、发布页、发布时间与更新内容
 public sealed record KernelReleaseInfo(string Version, string DownloadUrl, string ReleaseUrl, DateTimeOffset? PublishedAt, string ReleaseNotes);
 
-public class OpenSteamToolService : IOpenSteamToolService
+public partial class OpenSteamToolService : IOpenSteamToolService
 {
     private readonly IHttpClientProvider _httpClientProvider;
     private readonly ISteamPathService _steamPathService;
@@ -167,29 +168,11 @@ public class OpenSteamToolService : IOpenSteamToolService
         if (EmbeddedVersionMap.TryGetValue(localHash, out var embeddedVer))
             return Task.FromResult<string?>(embeddedVer);
 
-        // 2. 二进制标记位解析（覆盖 1.4.8+ 版本）
+        // 2. 二进制标记位解析（覆盖 1.4.8+ 版本，与内置内核共用同一套解析）
         try
         {
-            var bytes = File.ReadAllBytes(dllPath);
-            for (int i = 0; i <= bytes.Length - 12; i++)
-            {
-                var found = true;
-                for (int j = 0; j < VersionMarker.Length; j++)
-                {
-                    if (bytes[i + j] != VersionMarker[j]) { found = false; break; }
-                }
-                if (!found) continue;
-
-                var start = i + VersionMarker.Length;
-                var end = start;
-                while (end < bytes.Length && bytes[end] != 0) end++;
-                if (end > start)
-                {
-                    var ver = Encoding.ASCII.GetString(bytes, start, end - start);
-                    if (Regex.IsMatch(ver, @"^v?\d+\.\d+\.\d+"))
-                        return Task.FromResult<string?>(ver);
-                }
-            }
+            var ver = ParseVersionFromBytes(File.ReadAllBytes(dllPath));
+            if (ver != null) return Task.FromResult<string?>(ver);
         }
         catch (Exception ex) { LogService.Warn(L.Get("LogCat_Kernel"), L.Get("Kernel_LogLocalVersionFailed", ex.Message)); }
 

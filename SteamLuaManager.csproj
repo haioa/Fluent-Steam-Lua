@@ -80,6 +80,8 @@
     <EmbeddedResource Include="Resources\Updater.zip" />
     <EmbeddedResource Include="Resources\CloudRedirectDll.zip" />
     <EmbeddedResource Include="Resources\Lang\*.json" />
+    <!-- OpenSteamTool 内核三件套随主程序打包进 exe，安装时离线释放到 Steam 根目录 -->
+    <EmbeddedResource Include="OpenSteamTool\*.dll" />
     <Compile Include="obj\Generated\FeedbackSecrets.g.cs" />
     <Compile Include="obj\Generated\CloudRedirectInfo.g.cs" />
   </ItemGroup>
