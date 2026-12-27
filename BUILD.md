@@ -76,9 +76,9 @@ ISCC.exe /DAppVersion=2.0.0 installer\FluentSteamLua.iss
 
 ## 五、CI / Release 自动化
 
-- `.github/workflows/ci.yml`：push 到 main 或 PR 时，构建上述三种产物并上传 `loose-file`、`single-file`、`installer` 三个 artifact。
+- `.github/workflows/ci.yml`：push 到 `feature` 或向 `feature` 提 PR 时，构建上述三种产物并上传 `loose-file`、`single-file`、`installer` 三个 artifact。
 - `.github/workflows/release.yml`：`workflow_dispatch` 输入版本号后，更新 `SteamLuaManager.csproj` 的 `<Version>`、推送 tag，并发布 `Fluent-Steam-Lua-<版本>-Setup.exe` 与两个便携 zip 到 GitHub Release；发布说明模板见 `.github/RELEASE_FOOTER.md`。
-- CI 中通过官方 `https://jrsoftware.org/download.php/is.exe` 静默安装 Inno Setup 7 并自动定位 `ISCC.exe`。
+- CI 中从官方 GitHub Release 下载固定版本 Inno Setup 7.1.1 x64 静默安装，并自动定位 `ISCC.exe`。
 
 ## 六、环境与构建排错
 

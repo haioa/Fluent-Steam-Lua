@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [feature]
   pull_request:
-    branches: [main]
+    branches: [feature]
 
 permissions:
   contents: read
@@ -53,9 +53,10 @@ jobs:
         shell: pwsh
         run: |
           $setup = Join-Path $env:TEMP 'innosetup.exe'
-          Invoke-WebRequest -Uri 'https://jrsoftware.org/download.php/is.exe' -OutFile $setup
-          & $setup /VERYSILENT /NORESTART /SUPPRESSMSGBOXES
-          if ($LASTEXITCODE -ne 0) { throw "Inno Setup 安装失败 ($LASTEXITCODE)" }
+          Invoke-WebRequest -Uri 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe' -OutFile $setup
+          # 安装器是 GUI 程序：必须用 Start-Process -Wait 等待，否则 $LASTEXITCODE 为空
+          $proc = Start-Process -FilePath $setup -ArgumentList '/VERYSILENT', '/NORESTART', '/SUPPRESSMSGBOXES' -Wait -PassThru -NoNewWindow
+          if ($proc.ExitCode -ne 0) { throw "Inno Setup 安装失败 ($($proc.ExitCode))" }
           $iscc = Get-ChildItem 'C:\Program Files', 'C:\Program Files (x86)' -Filter 'ISCC.exe' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
           if (-not $iscc) { throw '未找到 ISCC.exe' }
           & $iscc installer\FluentSteamLua.iss

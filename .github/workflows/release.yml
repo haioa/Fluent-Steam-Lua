@@ -10,6 +10,10 @@ on:
         description: "预发布版本"
         type: boolean
         default: false
+      changelog:
+        description: "本次更新内容（可选；留空则自动汇总上一个 tag 以来的提交）"
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -22,7 +26,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: main
+          ref: feature
+          fetch-depth: 0
 
       - uses: actions/setup-dotnet@v5
         with:
@@ -39,33 +44,49 @@ jobs:
           $version = $raw -replace '[\s_]+', '-'
           if ($version -notmatch '^\d+\.\d+\.\d+(\.\d+)?(-[0-9A-Za-z.-]+)?$') { throw "版本号格式非法，应为 x.y.z，可选 .w 或 -后缀（如 1.4.8.1、1.4.8-fix）；当前输入：$raw" }
           git fetch --tags --quiet
-          if (git tag --list $version) { throw "tag $version 已存在，停止" }
+          # 允许 tag 已存在且指向当前提交（便于先手工打 tag 再发布）；指向其他提交则拒绝
+          $existing = git rev-parse "refs/tags/$version" 2>$null
+          if ($existing -and "$existing" -ne (git rev-parse HEAD)) { throw "tag $version 已存在且不指向当前提交，停止" }
           "VERSION=$version" >> $env:GITHUB_ENV
           "LOOSE_ZIP=Fluent-Steam-Lua-$version-loose-file.zip" >> $env:GITHUB_ENV
           "SINGLE_ZIP=Fluent-Steam-Lua-$version-single-file.zip" >> $env:GITHUB_ENV
           "INSTALLER_EXE=Fluent-Steam-Lua-$version-Setup.exe" >> $env:GITHUB_ENV
+          # 记录上一个 tag，供发布说明自动汇总提交（首次发布可能没有 tag，需兼容空值）
+          $prev = git describe --tags --abbrev=0 HEAD 2>$null
+          $prevText = if ($prev) { "$prev".Trim() } else { '' }
+          "PREV_TAG=$prevText" >> $env:GITHUB_ENV
 
       - name: Bump csproj version and push
         shell: pwsh
         run: |
           $csproj = 'SteamLuaManager.csproj'
           $text = [System.IO.File]::ReadAllText((Resolve-Path $csproj).Path)
+          if ($text -notmatch '<Version>[^<]*</Version>') { throw 'csproj 中未找到 <Version> 节点' }
           $updated = [System.Text.RegularExpressions.Regex]::Replace(
             $text, '<Version>[^<]*</Version>', '<Version>${{ env.VERSION }}</Version>')
-          if ($updated -eq $text) { throw 'csproj 中未找到 <Version> 节点' }
-          [System.IO.File]::WriteAllText(
-            (Resolve-Path $csproj).Path, $updated, (New-Object System.Text.UTF8Encoding($false)))
-          git config user.name 'github-actions[bot]'
-          git config user.email 'github-actions[bot]@users.noreply.github.com'
-          git add SteamLuaManager.csproj
-          git commit -m 'update: 版本号更新${{ env.VERSION }}'
-          git push origin HEAD:main
+          if ($updated -eq $text) {
+            "版本号已是 $env:VERSION，跳过提交"
+          }
+          else {
+            [System.IO.File]::WriteAllText(
+              (Resolve-Path $csproj).Path, $updated, (New-Object System.Text.UTF8Encoding($false)))
+            git config user.name 'github-actions[bot]'
+            git config user.email 'github-actions[bot]@users.noreply.github.com'
+            git add SteamLuaManager.csproj
+            git commit -m 'update: 版本号更新${{ env.VERSION }}'
+            git push origin HEAD:feature
+          }
 
       - name: Create tag
         shell: pwsh
         run: |
-          git tag '${{ env.VERSION }}'
-          git push origin '${{ env.VERSION }}'
+          if (-not (git tag --list '${{ env.VERSION }}')) {
+            git tag '${{ env.VERSION }}'
+            git push origin '${{ env.VERSION }}'
+          }
+          else {
+            "tag ${{ env.VERSION }} 已存在且指向当前提交，跳过创建"
+          }
 
       - name: Publish loose-file version
         run: dotnet publish SteamLuaManager.csproj -c Release -r win-x64 --self-contained false -p:DebugType=none -p:Version=${{ env.VERSION }} -o publish/loose
@@ -86,9 +107,10 @@ jobs:
         run: |
           # 统一安装 Inno Setup 7（桌面快捷方式默认勾选等脚本行为以 7 为准）
           $setup = Join-Path $env:TEMP 'innosetup.exe'
-          Invoke-WebRequest -Uri 'https://jrsoftware.org/download.php/is.exe' -OutFile $setup
-          & $setup /VERYSILENT /NORESTART /SUPPRESSMSGBOXES
-          if ($LASTEXITCODE -ne 0) { throw "Inno Setup 安装失败 ($LASTEXITCODE)" }
+          Invoke-WebRequest -Uri 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe' -OutFile $setup
+          # 安装器是 GUI 程序：必须用 Start-Process -Wait 等待，否则 $LASTEXITCODE 为空
+          $proc = Start-Process -FilePath $setup -ArgumentList '/VERYSILENT', '/NORESTART', '/SUPPRESSMSGBOXES' -Wait -PassThru -NoNewWindow
+          if ($proc.ExitCode -ne 0) { throw "Inno Setup 安装失败 ($($proc.ExitCode))" }
           $iscc = Get-ChildItem 'C:\Program Files', 'C:\Program Files (x86)' -Filter 'ISCC.exe' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
           if (-not $iscc) { throw '未找到 ISCC.exe' }
           & $iscc /DAppVersion="${{ env.VERSION }}" installer\FluentSteamLua.iss
@@ -104,11 +126,25 @@ jobs:
 
       - name: Compose release notes
         shell: pwsh
+        env:
+          CHANGELOG: ${{ inputs.changelog }}
         run: |
+          $OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
           $header = '# Fluent Steam Lua 管理工具 ${{ env.VERSION }}'
+          $custom = if ($env:CHANGELOG) { $env:CHANGELOG.Trim() } else { '' }
+          if ($custom -ne '') {
+            $body = "## 更新内容`n`n" + $custom
+          }
+          else {
+            $prev = $env:PREV_TAG
+            $range = if ($prev) { "$prev..HEAD" } else { 'HEAD' }
+            $lines = git -c i18n.logOutputEncoding=UTF-8 log $range --pretty=format:'- %s' --no-merges |
+              Where-Object { $_ -notmatch '^-\s*update:\s*版本号更新' }
+            $body = if ($lines) { "## 更新内容`n`n" + ($lines -join "`n") } else { "## 更新内容`n`n- 详见提交记录" }
+          }
           $footer = Get-Content .github/RELEASE_FOOTER.md -Raw -Encoding utf8NoBOM
           $footer = $footer.Replace('{LOOSE_ZIP}', $env:LOOSE_ZIP).Replace('{SINGLE_ZIP}', $env:SINGLE_ZIP).Replace('{INSTALLER_EXE}', $env:INSTALLER_EXE)
-          Set-Content release-notes.md -Value ($header + "`n`n" + $footer) -Encoding utf8NoBOM
+          Set-Content release-notes.md -Value ($header + "`n`n" + $body + "`n`n" + $footer) -Encoding utf8NoBOM
           Get-Content release-notes.md -Encoding utf8NoBOM
 
       - name: Create GitHub Release
